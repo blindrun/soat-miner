@@ -27,3 +27,10 @@ miner can skip work and counts only completed evaluations in the rate.
 Check the selected mode in the log. Compare repeated runs at the same
 height, pacing and desktop load, excluding setup. The miner's offline
 rate is not a pool share measurement.
+
+For a local Stratum regression test, send a clean notify while the table
+is building, then another after a few batches. Change only the job ID.
+The first launch after the build should use the updated ID. After the
+second notify, allow an in-flight batch to finish with its original ID,
+then check that new submissions use the latest ID. Expect one build at
+that height, even if the pool also refreshes the target.

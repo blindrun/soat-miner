@@ -599,7 +599,8 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
             // keeping an older target can submit a now-invalid candidate.
             if (memcmp(fresh.msg, job.msg, 32) != 0 ||
                 memcmp(fresh.target, job.target, sizeof(job.target)) != 0 ||
-                fresh.extra != job.extra || fresh.epoch != job.epoch) {
+                fresh.extra != job.extra || fresh.epoch != job.epoch ||
+                fresh.jobId != job.jobId) {
                 const bool newEpoch = fresh.epoch != job.epoch;
                 job = fresh;
                 if (!newEpoch) stats.jobs++;
@@ -657,6 +658,10 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
                 prefetchNote = note;
                 if (!note.empty()) logLine(tty, "info", note);
             }
+
+            // A notify can arrive during the dataset build. Fetch it before
+            // the first launch. A new ID at the same height reuses the table.
+            if (stratumSrc && epochChanged) continue;
         }
 
         sols.clear();
