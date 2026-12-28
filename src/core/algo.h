@@ -111,6 +111,28 @@ class Algorithm {
 
     virtual void setPrefetch(int mode) { (void)mode; }
 
+    /**
+     * Optional VRAM cap (in MiB) for algorithms that support adaptive
+     * split-memory / H-ZSCP mode on 8 GB GPUs.
+     *   0 = auto based on dedicated VRAM headroom
+     *  -1 = disable cap (always allocate full dataset in VRAM, legacy)
+     *  >0 = explicit dedicated VRAM cap in MiB
+     */
+    virtual void setVramCapMiB(int mib) { (void)mib; }
+
+    /**
+     * Optional thermal/energy eco duty-cycle percentage (10..100, default 100).
+     * Below 100 inserts brief pacing pauses during dataset build & search to
+     * reduce sustained load. This is not a temperature limit.
+     */
+    virtual void setDutyPercent(int pct) { (void)pct; }
+
+    /**
+     * Number of fully-evaluated consensus-valid nonces tested by the last
+     * search() call. Returning ~0ULL means all `count` candidates were tested.
+     */
+    virtual uint64_t lastEffectiveNonces() const { return ~0ULL; }
+
     /** True when the last prepare() was served from a prefetched buffer. */
     virtual bool servedFromPrefetch() const { return false; }
 

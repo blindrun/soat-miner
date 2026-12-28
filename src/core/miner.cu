@@ -6,6 +6,7 @@
 #include <signal.h>
 
 #include <cstdio>
+#include <charconv>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -24,6 +25,12 @@ static BOOL WINAPI consoleHandler(DWORD type) {
     return FALSE;
 }
 #endif
+
+static bool positiveInt(const std::string &v, int &out) {
+    const auto end = v.data() + v.size();
+    const auto parsed = std::from_chars(v.data(), end, out);
+    return parsed.ec == std::errc{} && parsed.ptr == end && out > 0;
+}
 
 int main(int argc, char **argv) {
     using namespace om;
@@ -91,6 +98,22 @@ int main(int argc, char **argv) {
                          : (v == "off" || v == "0") ? 0
                          : -1;
         }
+        else if (a == "--vram-cap") {
+            const std::string v = next();
+            if (v == "full" || v == "off" || v == "-1") opt.vramCapMiB = -1;
+            else if (v == "auto" || v == "0") opt.vramCapMiB = 0;
+            else if (!positiveInt(v, opt.vramCapMiB)) {
+                fprintf(stderr, "Invalid --vram-cap: use auto, full or a positive MiB count\n");
+                return 1;
+            }
+        }
+        else if (a == "--duty") {
+            if (!positiveInt(next(), opt.dutyPercent) ||
+                opt.dutyPercent < 10 || opt.dutyPercent > 100) {
+                fprintf(stderr, "Invalid --duty: expected an integer from 10 to 100\n");
+                return 1;
+            }
+        }
         else if (a == "--plain") opt.plain = true;
         else if (a == "--nvrtc") opt.nvrtc = true;
         else if (a == "--ascii") om::g_asciiOnly = true;
@@ -147,6 +170,10 @@ int main(int argc, char **argv) {
                 "                    time: auto (default), on, off. Needs a\n"
                 "                    second dataset resident, so auto skips it\n"
                 "                    on cards without the spare VRAM\n"
+                "  --vram-cap MIB    adaptive L2-Split / H-ZSCP VRAM\n"
+                "                    cap in MiB: auto (0, default), full (-1),\n"
+                "                    or explicit MiB (e.g. 7300, 7000, 6800)\n"
+                "  --duty PCT        target duty cycle (10..100, default 100)\n"
                 "  --mclk-offset N   memory clock offset in MHz of transfer\n"
                 "                    rate. CUDA and Vulkan both force state P2,\n"
                 "                    which runs memory under its rated speed;\n"
@@ -269,6 +296,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     cudaSetDevice(deviceIndex);
+    cudaSetDeviceFlags(cudaDeviceMapHost);
+    cudaGetLastError();  // ignore if device already active
 
     std::unique_ptr<Algorithm> algo(createAlgorithm(algoName));
     if (!algo) {

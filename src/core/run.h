@@ -141,6 +141,13 @@ struct RunOptions {
     // Build the next height's dataset in the background: -1 auto, 0 off, 1 on.
     int prefetch = -1;
 
+    // Dataset VRAM cap in MiB for adaptive L2-Split / H-ZSCP mode:
+    //   0 = auto, -1 = full dataset (legacy), >0 = explicit MiB cap.
+    int vramCapMiB = 0;
+
+    // Eco/thermal duty cycle percentage (10..100, default 100 = full speed).
+    int dutyPercent = 100;
+
     // Memory clock offset in MHz of transfer rate. CUDA and Vulkan both force
     // performance state P2, which runs memory below its rated speed, and this
     // is what puts it back. 0 leaves the card alone.

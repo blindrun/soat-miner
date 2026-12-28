@@ -184,3 +184,15 @@ if(BUILD_TESTING)
   target_include_directories(test-bc3-destination PRIVATE src)
   add_test(NAME bc3-destination-schema COMMAND test-bc3-destination)
 endif()
+
+# Opt-in so CPU-only CTest runners do not need a CUDA device.
+option(SOAT_CUDA_TESTS "Run offline Autolykos2 checks on an NVIDIA GPU" OFF)
+if(BUILD_TESTING AND SOAT_CUDA_TESTS)
+  add_executable(test-autolykos-cuda
+    tests/test_hzscp_consensus.cu
+    src/algos/autolykos2/algo.cu
+  )
+  target_include_directories(test-autolykos-cuda PRIVATE src)
+  add_test(NAME autolykos-cuda COMMAND test-autolykos-cuda)
+  set_tests_properties(autolykos-cuda PROPERTIES LABELS "gpu" TIMEOUT 180)
+endif()
