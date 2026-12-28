@@ -171,6 +171,8 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
     }
 
     algo->setPrefetch(opt.prefetch);
+    algo->setVramCapMiB(opt.vramCapMiB);
+    algo->setDutyPercent(opt.dutyPercent);
 
     // Which transport a Pearl job comes over depends on whether the user has
     // a node. Both end in the same PlainProof.
@@ -597,7 +599,8 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
             // keeping an older target can submit a now-invalid candidate.
             if (memcmp(fresh.msg, job.msg, 32) != 0 ||
                 memcmp(fresh.target, job.target, sizeof(job.target)) != 0 ||
-                fresh.extra != job.extra || fresh.epoch != job.epoch) {
+                fresh.extra != job.extra || fresh.epoch != job.epoch ||
+                fresh.jobId != job.jobId) {
                 const bool newEpoch = fresh.epoch != job.epoch;
                 job = fresh;
                 if (!newEpoch) stats.jobs++;
@@ -655,6 +658,10 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
                 prefetchNote = note;
                 if (!note.empty()) logLine(tty, "info", note);
             }
+
+            // A notify can arrive during the dataset build. Fetch it before
+            // the first launch. A new ID at the same height reuses the table.
+            if (stratumSrc && epochChanged) continue;
         }
 
         sols.clear();
@@ -675,7 +682,24 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
         const uint64_t remaining = nonceMask - nonceCounter + 1;
         const uint64_t batchThisLaunch =
             (opt.batch < remaining) ? opt.batch : remaining;
+        const auto tBatch0 = std::chrono::steady_clock::now();
         if (!algo->search(job, nonce, batchThisLaunch, &sols)) return 1;
+        if (opt.dutyPercent < 100 && opt.dutyPercent >= 10) {
+            // Accumulate sleep debt to >= 24 ms so Windows' 15.6 ms timer tick
+            // does not over-sleep and distort high duty settings (e.g. 75-90%).
+            static long long ecoDebtUs = 0;
+            const auto batchUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - tBatch0).count();
+            ecoDebtUs += (batchUs * (100 - opt.dutyPercent)) / opt.dutyPercent;
+            if (ecoDebtUs >= 24000) {
+                const auto s0 = std::chrono::steady_clock::now();
+                std::this_thread::sleep_for(std::chrono::microseconds(ecoDebtUs));
+                const auto sleptUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - s0).count();
+                ecoDebtUs -= sleptUs;
+                if (ecoDebtUs < -50000) ecoDebtUs = 0;
+            }
+        }
 
         for (const auto &s : sols) {
             char buf[160];
@@ -745,10 +769,12 @@ int runMiner(Algorithm *algo, const RunOptions &opt, const char *gpuName,
             }
         }
 
+        const uint64_t eff = algo->lastEffectiveNonces();
+        const uint64_t counted = (eff != ~0ULL) ? eff : batchThisLaunch;
         nonceCounter = (nonceCounter + batchThisLaunch) & nonceMask;
         nonce = noncePrefix | nonceCounter;
-        intervalHashes += batchThisLaunch;
-        stats.totalNonces += batchThisLaunch;
+        intervalHashes += counted;
+        stats.totalNonces += counted;
 
         // Surface each pool rejection once, with the pool's own words. Without
         // this a miner that is being refused every share looks identical to

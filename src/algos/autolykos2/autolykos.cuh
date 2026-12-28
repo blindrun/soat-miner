@@ -79,37 +79,55 @@ __device__ __forceinline__ void al_gen_element(uint32_t idx, uint32_t height,
         b2b_compress(h, m, t, false);
     }
 
-    // --- final block: last 8 bytes of M (word 1023) ------------------------
-    m[0] = al_bswap64((uint64_t)1023);
+    // --- final block: last 8 bytes of M (word 1023), 15 zero words omitted --
+    {
+        uint64_t m1[1] = {al_bswap64((uint64_t)1023)};
+        uint64_t v[16];
 #pragma unroll
-    for (int j = 1; j < 16; j++) m[j] = 0;
-    t = 8200;
-    b2b_compress(h, m, t, true);
-
-    // h holds 8 little-endian words = 32 bytes d[0..31].
-    // The element is the big-endian integer over d[1..31], so:
-    //   limb[3] = 0x00 d1 d2 d3 d4 d5 d6 d7
-    //   limb[2] = d8..d15,  limb[1] = d16..d23,  limb[0] = d24..d31
-    uint8_t d[32];
+        for (int i = 0; i < 8; i++) v[i] = h[i];
 #pragma unroll
-    for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 8; i++) v[8 + i] = B2B_IV[i];
+        v[12] ^= 8200ULL;
+        v[14] = ~v[14];
+        b2b_round_sparse<1, 0>(v, m1);
+        b2b_rounds_1_to_11<1>(v, m1);
 #pragma unroll
-        for (int j = 0; j < 8; j++) d[i * 8 + j] = (uint8_t)(h[i] >> (8 * j));
-
-    // d[1] is the most significant byte, d[31] the least. limb[3] therefore
-    // holds d[0..7] with d[0] zeroed (that is the dropped byte), and limb[0]
-    // holds d[24..31].
-#pragma unroll
-    for (int l = 0; l < 4; l++) {
-        const int off = (3 - l) * 8;  // limb[3] <- d[0..7], limb[0] <- d[24..31]
-        uint64_t v = 0;
-#pragma unroll
-        for (int j = 0; j < 8; j++) {
-            uint8_t bv = (off + j == 0) ? 0 : d[off + j];  // drop d[0]
-            v = (v << 8) | (uint64_t)bv;
-        }
-        limb[l] = v;
+        for (int i = 0; i < 4; i++) h[i] ^= v[i] ^ v[i + 8];
     }
+
+    // h[0..3] holds 32 little-endian bytes d[0..31].
+    // The element is the big-endian integer over d[1..31] (d[0] dropped):
+    //   limb[3] = 0x00 d1..d7 = al_bswap64(h[0]) & 0x00ffffffffffffffULL
+    //   limb[2] = d8..d15     = al_bswap64(h[1])
+    //   limb[1] = d16..d23    = al_bswap64(h[2])
+    //   limb[0] = d24..d31    = al_bswap64(h[3])
+    limb[3] = al_bswap64(h[0]) & 0x00ffffffffffffffULL;
+    limb[2] = al_bswap64(h[1]);
+    limb[1] = al_bswap64(h[2]);
+    limb[0] = al_bswap64(h[3]);
+}
+
+/** Builds a contiguous slice [idx_offset, idx_offset + count) into out[0..count). */
+__global__ void al_build_dataset_range(uint4 *out, uint32_t idx_offset,
+                                       uint32_t count, uint32_t height) {
+    uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= count) return;
+
+    uint64_t limb[4];
+    al_gen_element(idx_offset + tid, height, limb);
+
+    uint4 *p = out + (size_t)tid * 2;
+    uint4 a, b;
+    a.x = (uint32_t)(limb[0] & 0xffffffffu);
+    a.y = (uint32_t)(limb[0] >> 32);
+    a.z = (uint32_t)(limb[1] & 0xffffffffu);
+    a.w = (uint32_t)(limb[1] >> 32);
+    b.x = (uint32_t)(limb[2] & 0xffffffffu);
+    b.y = (uint32_t)(limb[2] >> 32);
+    b.z = (uint32_t)(limb[3] & 0xffffffffu);
+    b.w = (uint32_t)(limb[3] >> 32);
+    p[0] = a;
+    p[1] = b;
 }
 
 /** Builds the whole dataset. One thread per element. */
